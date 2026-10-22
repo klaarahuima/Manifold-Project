@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Image Generation: Spectral vs. Learned Latent Spaces</title>
+    <style>
+        body { 
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; 
+            max-width: 800px; 
+            margin: 40px auto; 
+            text-align: center; 
+            background-color: #f9fafb; 
+            color: #111827; 
+        }
+        .container { 
+            background: white; 
+            padding: 30px; 
+            border-radius: 12px; 
+            box-shadow: 0 4px 6px rgba(0,0,0,0.08); 
+        }
+        .btn-group { 
+            display: flex; 
+            justify-content: center; 
+            gap: 10px; 
+            margin: 20px 0; 
+            flex-wrap: wrap; 
+        }
+        .obj-btn { 
+            padding: 8px 16px; 
+            font-size: 0.95em; 
+            font-weight: 600; 
+            border-radius: 6px; 
+            border: 1px solid #d1d5db; 
+            background-color: #f3f4f6; 
+            color: #374151; 
+            cursor: pointer; 
+            transition: all 0.2s ease; 
+        }
+        .obj-btn:hover { background-color: #e5e7eb; }
+        .obj-btn.active { 
+            background-color: #2563eb; 
+            color: #ffffff; 
+            border-color: #1d4ed8; 
+            box-shadow: 0 2px 4px rgba(37, 99, 235, 0.3); 
+        }
+        .controls-row {
+            display: flex;
+            justify-content: center;
+            gap: 15px;
+            margin-bottom: 15px;
+        }
+        .action-btn {
+            padding: 8px 16px;
+            font-size: 0.9em;
+            font-weight: bold;
+            border-radius: 6px;
+            border: none;
+            cursor: pointer;
+            transition: 0.2s;
+        }
+        .play-btn { background-color: #10b981; color: white; }
+        .play-btn:hover { background-color: #059669; }
+        .glitch-btn { 
+            background-color: #ef4444; 
+            color: white; 
+            box-shadow: 0 0 8px rgba(239, 68, 68, 0.4); 
+        }
+        .glitch-btn:hover { background-color: #dc2626; }
+        .comparison-container {
+            display: flex;
+            justify-content: space-around;
+            align-items: center;
+            margin: 20px 0;
+            gap: 20px;
+        }
+        .model-panel {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            width: 50%;
+        }
+        .model-panel h3 {
+            font-size: 1.1em;
+            margin-bottom: 10px;
+            color: #374151;
+        }
+        img { 
+            border-radius: 8px; 
+            width: 256px; 
+            height: 256px; 
+            object-fit: cover; 
+            background: black; 
+            box-shadow: 0 2px 4px rgba(0,0,0,0.15); 
+            margin-bottom: 10px; 
+            transition: box-shadow 0.3s ease; 
+        }
+        .slider-wrapper { margin: 25px 0; }
+        input[type=range] { width: 100%; margin-top: 10px; cursor: pointer; }
+        .description { 
+            font-size: 0.88em; 
+            color: #4b5563; 
+            line-height: 1.5; 
+            text-align: left; 
+            border-top: 1px solid #e5e7eb; 
+            padding-top: 15px; 
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h2>Image Generation: Spectral vs. Learned Latent Spaces</h2>
+
+        <div class="btn-group">
+            <button class="obj-btn active" onclick="selectObject(1)">Object 1</button>
+            <button class="obj-btn" onclick="selectObject(2)">Object 2</button>
+            <button class="obj-btn" onclick="selectObject(3)">Object 3</button>
+            <button class="obj-btn" onclick="selectObject(4)">Object 4</button>
+            <button class="obj-btn" onclick="selectObject(5)">Object 5</button>
+        </div>
+
+        <div class="controls-row">
+            <button id="play-btn" class="action-btn play-btn" onclick="togglePlay()">▶ Auto-Rotate</button>
+            <button class="action-btn glitch-btn" onclick="jumpToGlitch()">Jump to example difference</button>
+        </div>
+
+        <div class="comparison-container">
+            <div class="model-panel">
+                <h3>Learned latent (autoencoder)</h3>
+                <img id="ae-image" src="images_ae_cnn_object1/0.png" alt="AE Synthesis">
+                <span style="font-size: 0.8em; color: #6b7280;">Coordinates found by gradient descent while the autoencoder learns to reconstruct the photos. Look for sudden jumps or morphing between neighbouring angles.</span>
+            </div>
+            <div class="model-panel">
+                <h3>Spectral latent (Laplacian eigenmap)</h3>
+                <img id="cnn-image" src="images_object1/0.png" alt="Spectral Synthesis">
+                <span style="font-size: 0.8em; color: #6b7280;">Coordinates computed directly from a nearest‑neighbour graph of the photos with no learning involved. Rotation is smoother with no sudden jumps.</span>
+            </div>
+        </div>
+        
+        <div class="slider-wrapper">
+            <label for="angle-slider"><strong>Rotate Object (<span id="angle-display">0</span>°)</strong></label>
+            <input type="range" id="angle-slider" min="0" max="359" value="0">
+        </div>
+        
+        <p class="description">
+            This application benchmarks the topology of latent representations on small manifolds. Both models use the exact same Convolutional Neural Network (CNN) decoder and L1 loss to render the images. However, the left panel derives its 2D coordinates via standard Deep Learning optimization (Adam), resulting in a twisted latent space that causes physical glitching during interpolation. The right panel derives its coordinates analytically via Spectral Graph Theory (Laplacian Eigenmaps).
+        </p>
+
+        <p class="description">
+    <strong> Analysis :</strong> The spectral method places each photo by asking which other photos look most
+like it. On a turntable, every photo looks most like its neighbours, so the photos fall into a neat ring, and
+moving along the ring rotates the object in an orderly way. No training is needed for that step. The
+autoencoder has to find an arrangement by trial and error, and it sometimes ends up tangled.
+    <br><br>
+    <strong>Limitations :</strong> This works because the data is a simple loop, and the method can't place a
+brand-new photo without redoing its neighbour calculation. For general image collections, a learned encoder is
+the practical choice. Simple cross-fading and optical flow also give sharper in-between frames than either model shown here. </p>
+
+        <p class="description">
+            The spectral latent approach is inspired by my research project in Spectral Graph theory. For more information,
+            see my <a href="https://klaarahuima.github.io" target="_blank" rel="noopener noreferrer">portfolio</a> and the <a href="https://github.com/klaarahuima/Spectral-embedding-research" target="_blank" rel="noopener noreferrer">GitHub page</a>.
+        </p>
+    </div>
+
+    <script>
+        let currentObject = 1;
+        const slider = document.getElementById('angle-slider');
+        const imgAE = document.getElementById('ae-image');
+        const imgCNN = document.getElementById('cnn-image');
+        const display = document.getElementById('angle-display');
+        const buttons = document.querySelectorAll('.obj-btn');
+
+        const preloadedCNN = {};
+        const preloadedAE = {};
+
+        function preloadObjectImages(objId) {
+            if (preloadedCNN[objId]) return;
+            preloadedCNN[objId] = [];
+            preloadedAE[objId] = [];
+            
+            for (let i = 0; i < 360; i++) {
+                const pCNN = new Image();
+                pCNN.src = `images_object${objId}/${i}.png`;
+                preloadedCNN[objId].push(pCNN);
+
+                const pAE = new Image();
+                pAE.src = `images_ae_cnn_object${objId}/${i}.png`;
+                preloadedAE[objId].push(pAE);
+            }
+        }
+
+        preloadObjectImages(1);
+
+        function updateImage() {
+            imgCNN.src = `images_object${currentObject}/${slider.value}.png`;
+            imgAE.src = `images_ae_cnn_object${currentObject}/${slider.value}.png`;
+            display.innerText = slider.value;
+        }
+
+        function selectObject(objId) {
+            currentObject = objId;
+
+            buttons.forEach((btn, index) => {
+                if (index + 1 === objId) {
+                    btn.classList.add('active');
+                } else {
+                    btn.classList.remove('active');
+                }
+            });
+
+            preloadObjectImages(objId);
+            updateImage();
+        }
+
+        slider.addEventListener('input', updateImage);
+
+        const glitchAngles = {
+            1: 160, 
+            2: 70, 
+            3: 10,
+            4: 125,
+            5: 265
+        };
+
+        function jumpToGlitch() {
+            if (playInterval) togglePlay();
+            const targetAngle = glitchAngles[currentObject];
+            slider.value = targetAngle;
+            updateImage();
+            
+            imgAE.style.boxShadow = "0 0 25px rgba(239, 68, 68, 0.8)";
+            setTimeout(() => {
+                imgAE.style.boxShadow = "0 2px 4px rgba(0,0,0,0.15)";
+            }, 800);
+        }
+
+        let playInterval = null;
+        const playBtn = document.getElementById('play-btn');
+
+        function togglePlay() {
+            if (playInterval) {
+                clearInterval(playInterval);
+                playInterval = null;
+                playBtn.innerText = "▶ Auto-Rotate";
+                playBtn.style.backgroundColor = "#10b981";
+            } else {
+                playBtn.innerText = "⏸ Pause";
+                playBtn.style.backgroundColor = "#f59e0b";
+                playInterval = setInterval(() => {
+                    let nextVal = parseInt(slider.value) + 2;
+                    if (nextVal > 359) nextVal = 0;
+                    slider.value = nextVal;
+                    updateImage();
+                }, 30);
+            }
+        }
+    </script>
+</body>
+</html>
