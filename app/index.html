@@ -1,0 +1,600 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rotating Unseen Views</title>
+<meta name="description" content="Synthesising photos of an object at angles that were never photographed: spectral graph embeddings vs. learned latents, on a held-out benchmark.">
+<style>
+:root {
+  color-scheme: light;
+  --surface: #f6f6f4; --card: #ffffff; --ink: #0b0b0b; --ink2: #52514e; --muted: #7a7974;
+  --line: #e4e3df; --grid: #ecebe7; --chip: #f0efec;
+  --m-ae: #1baf7a; --m-spec: #2a78d6; --m-rank: #eb6834; --m-flow: #eda100; --base: #8a8985;
+  --focus: #2a78d6; --err: #eb6834;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--surface); color: var(--ink);
+  font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+a { color: var(--focus); }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 16px; }
+header.hero { padding: 40px 0 8px; }
+.eyebrow { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 0 0 6px; }
+h1 { font-size: clamp(26px, 4vw, 38px); line-height: 1.15; margin: 0 0 10px; letter-spacing: -.01em; }
+.lede { font-size: 17px; color: var(--ink2); max-width: 760px; margin: 0 0 14px; }
+.hero-links { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.btn {
+  appearance: none; border: 1px solid var(--line); background: var(--card); color: var(--ink);
+  border-radius: 8px; padding: 7px 12px; font: inherit; font-size: 14px; cursor: pointer;
+  text-decoration: none; display: inline-flex; align-items: center; gap: 6px; min-height: 36px;
+}
+.btn:hover { border-color: var(--muted); }
+.btn:focus-visible, input:focus-visible, button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.btn[aria-pressed="true"] { background: var(--ink); color: var(--card); border-color: var(--ink); }
+body { background: var(--card); }
+main > section { margin: 0; padding: 44px 0 8px; }
+h2 { font-size: 23px; margin: 0 0 6px; }
+.sub { color: var(--ink2); margin: 0 0 16px; max-width: 820px; }
+.small { font-size: 13px; color: var(--muted); }
+.sw { width: 10px; height: 10px; border-radius: 3px; flex: none; display: inline-block; }
+
+/* viewer */
+.setup { margin: 0 0 18px; color: var(--ink2); max-width: 820px; }
+.setup p { margin: 0; }
+.setup p + p { margin-top: 6px; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 14px; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+.objects { display: flex; gap: 8px; flex-wrap: wrap; }
+.obj-btn { padding: 3px; border-radius: 10px; border: 2px solid transparent; background: var(--chip); cursor: pointer; line-height: 0; }
+.obj-btn canvas { width: 48px; height: 48px; border-radius: 7px; display: block; background: #000; }
+.obj-btn[aria-pressed="true"] { border-color: var(--ink); }
+.controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.panels { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+figure.panel { margin: 0; }
+.frame { aspect-ratio: 1; background: #000; border-radius: 10px; overflow: hidden; }
+.frame canvas { width: 100%; height: 100%; display: block; transition: opacity .15s; }
+.panel.real .frame.dim canvas { opacity: .3; }
+figcaption { padding: 8px 2px 0; }
+.pname { font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 7px; }
+.pdesc { font-size: 12px; color: var(--muted); }
+.score { font-variant-numeric: tabular-nums; font-size: 13px; margin-top: 4px; color: var(--ink2); }
+
+.scrub { margin-top: 18px; display: flex; align-items: center; gap: 14px; }
+.angle { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 52px; font-size: 18px; }
+input[type=range] { width: 100%; margin: 0; accent-color: var(--ink); height: 28px; }
+.glossary { margin-top: 22px; max-width: 820px; }
+.glossary p { font-size: 14px; color: var(--ink2); margin: 0 0 10px; }
+.glossary b { color: var(--ink); }
+
+/* latent space */
+.latents { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.latent svg { width: 100%; aspect-ratio: 1; display: block; }
+.latent h3 { font-size: 15px; margin: 10px 0 2px; display: flex; gap: 7px; align-items: center; }
+.stats { font-size: 13px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.latent-scrub { display: flex; align-items: center; gap: 12px; max-width: 420px; margin: 0 0 14px; }
+.latent-scrub .angle { font-size: 15px; min-width: 44px; }
+.wheel { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); margin-top: 10px; flex-wrap: wrap; }
+.wheel .bar { height: 10px; flex: 0 1 260px; min-width: 120px; border-radius: 99px; }
+
+/* results */
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 18px; }
+.tile { padding: 4px 0; }
+.tile .k { font-size: 12px; color: var(--muted); display: flex; gap: 6px; align-items: center; }
+.tile .v { font-size: 26px; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.tile .v small { font-size: 13px; font-weight: 400; color: var(--muted); }
+.chart-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.chart-wrap { position: relative; }
+#gapChart { width: 100%; height: auto; display: block; }
+.tip {
+  position: absolute; pointer-events: none; background: var(--card); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 12px;
+  box-shadow: 0 4px 14px rgba(0,0,0,.12); white-space: nowrap; z-index: 5; display: none;
+  font-variant-numeric: tabular-nums;
+}
+.tip .row { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--ink2); margin: 6px 0 2px; }
+.legend span { display: inline-flex; gap: 6px; align-items: center; }
+.legend i { width: 16px; height: 0; border-top: 2px solid; display: inline-block; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { font-weight: 600; color: var(--ink2); font-size: 12px; }
+tr.hl td { font-weight: 600; }
+.tscroll { overflow-x: auto; }
+.prose { max-width: 760px; }
+.prose h3 { font-size: 17px; margin: 22px 0 4px; }
+.prose p { margin: 0 0 8px; color: var(--ink2); }
+.notice { color: var(--ink2); }
+footer { padding: 40px 0 40px; color: var(--muted); font-size: 13px; }
+
+@media (max-width: 900px) {
+  .panels { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .panels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .latents { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="hero">
+  <h1>Image Generation Benchmarking</h1>
+  <p class="lede">Each object was photographed on a turntable at 5° increments. Half of the photos were hidden from the
+    models, which then had to generate images of the objects at every angle in between. By dragging the slider you can compare the images generated by different models and the 2-D spaces they use.</p>
+  <div class="hero-links">
+    <a class="btn" href="https://github.com/klaarahuima/Manifold-Project" target="_blank" rel="noopener">Code &amp; README</a>
+    <a class="btn" href="#results">Benchmark results</a>
+  </div>
+</header>
+
+<main>
+<section id="viewer" aria-labelledby="viewer-h">
+  <h2 id="viewer-h">Interactive viewer</h2>
+  <div class="setup">
+    <p>The dataset includes photos of the objects at 5° intervals. Those at 0°, 10°, 20°, etc. were used to train the models, and the rest were hidden during training and used to evaluate their performance.</p>
+    <p>Every other angle has no photo at all, and each model generates it for a full rotation view.</p>
+  </div>
+  <div class="toolbar">
+    <div class="objects" id="objects" role="group" aria-label="Choose an object"></div>
+    <div class="controls">
+      <button class="btn" id="playBtn" type="button" aria-pressed="false">▶ Rotate</button>
+      <button class="btn" id="prevHidden" type="button" title="Previous hidden (evaluation) photo">◀ Hidden photo</button>
+      <button class="btn" id="nextHidden" type="button" title="Next hidden (evaluation) photo">Hidden photo ▶</button>
+      <button class="btn" id="errBtn" type="button" aria-pressed="false" title="Highlight where each image differs from the hidden real photo">Show errors</button>
+    </div>
+  </div>
+
+  <div class="panels" id="panels"></div>
+
+  <div class="scrub">
+    <div class="angle" id="angle">0°</div>
+    <input type="range" id="slider" min="0" max="359" step="1" value="0" aria-label="Rotation angle">
+  </div>
+  <div class="glossary">
+    <p><b>Optical flow </b> is a computer-vision technique that doesn't use any learning or latent spaces. It calculates
+      how each pixel moves between two neighbouring photos and creates a blend. I use it as a baseline for this project. The pixel shifts between neighbouring images is relatively small, and the optical flow technique performed better than all the other methods.</p>
+    <p><b>PSNR</b> measures how close a generated image is to the real photo, a higher score being better.
+      It's computed from the average squared pixel error. Every +3 dB means the error halved, and identical images would have an infinite score.</p>
+    <p><b>Show errors</b> works at the hidden photo angles (5°, 15°, 25° etc.). Each generated image is replaced by its difference
+      from the real photo. A brighter pixel signals a larger error.</p>
+  </div>
+</section>
+
+<section id="latent" aria-labelledby="latent-h">
+  <h2 id="latent-h">The 2-D latent space</h2>
+  <p class="sub">Every model transforms a 128×128 pixel photo into two numbers. Each dot is one training photo, coloured by its
+    true angle and connected to its neighbouring photos. The ringed point is the position being turned into an image
+    at the current angle. If the dots are in colour order round a loop, moving along it rotates the object.</p>
+  <div class="latent-scrub">
+    <div class="angle" id="angle2">0°</div>
+    <input type="range" id="slider2" min="0" max="359" step="1" value="0" aria-label="Rotation angle (latent view)">
+  </div>
+  <div class="latents" id="latents"></div>
+  <div class="wheel"><span>0°</span><div class="bar" id="wheelBar"></div><span>360°</span><span>(the colour map is cyclic: 0° and 360° match)</span></div>
+</section>
+
+<section aria-labelledby="how-h">
+  <h2 id="how-h">How the spectral method works</h2>
+  <div class="prose">
+    <h3>1. Neighbour graph</h3><p>Connect each training photo to the 4 photos it looks most like (pixel distance).</p>
+    <h3>2. Laplacian eigenmap</h3><p>The graph Laplacian's 2nd and 3rd eigenvectors give each photo a 2-D position. For a rotating object, this is a ring.</p>
+    <h3>3. Decoder</h3><p>A CNN learns to draw the photo from its 2-D position. The autoencoder uses the same network, loss and training.</p>
+    <h3>4. Interpolate</h3><p>To render an unseen angle, we move between neighbouring positions on the ring and decode.</p>
+  </div>
+  <p class="small" style="margin-top:14px">Data: COIL-20 (Columbia), 5 objects × 72 grayscale views, resized to 128×128.</p>
+</section>
+
+<section id="results" aria-labelledby="results-h">
+  <h2 id="results-h">Benchmark results</h2>
+  <p class="sub" id="resultsSub"></p>
+  <div class="tiles" id="tiles"></div>
+  <div class="chart-head" id="chartHead">
+    <h3 style="margin:0;font-size:16px">Accuracy on hidden photos as the training photos get sparser</h3>
+    <button class="btn" id="tableToggle" type="button" aria-pressed="false">Show as table</button>
+  </div>
+  <div class="legend" id="gapLegend"></div>
+  <div class="chart-wrap" id="chartWrap">
+    <svg id="gapChart" viewBox="0 0 960 340" role="img" aria-label="Held-out PSNR versus angle between training photos"></svg>
+    <div class="tip" id="gapTip"></div>
+  </div>
+  <div class="tscroll" id="gapTable" hidden></div>
+  <h3 style="margin:22px 0 6px;font-size:16px" id="mainTableH"></h3>
+  <div class="tscroll" id="mainTable"></div>
+  <p class="small" id="resultsNote"></p>
+</section>
+
+<section aria-labelledby="find-h">
+  <h2 id="find-h">Spectral Method Limitations and Improvements</h2>
+  <div class="prose">
+     <h3>With all the photos, the spectral method finds the exact angle</h3>
+      <p>When all 72 photos are used, the most similar-looking photos are always the ones taken just before and just after
+        on the turntable. Linking each photo to its look-alikes therefore produces a perfect ring. The spectral method turns
+        that ring into a circle in which each photo's position is exactly its true rotation angle (on 4 of the 5 objects).
+     This demo hides half of the photos to make a comparison with other imperfect methods.</p>
+      <h3>With fewer photos, the spectral method is weaker</h3>
+      <p>When the photos are 10° apart, a few photos taken from very different angles happen to look alike, for example
+        the front and back of a symmetric object. The method mistakes them for neighbours, which bends the circle, and
+        individual photos can end up more than 100° from where they belong. With 15° or more between photos, some objects'
+        embeddings twist into a double loop. The benchmark chart above shows how this affects accuracy.</p>
+      <h3>Using only the ordering of the images doesn't improve the images</h3>
+      <p>The photos were taken at equal steps around the turntable, so I tried using the spectral method only to sort them
+        into order, then placing them evenly around the circle (Spectral + seriation method). This makes the angles more
+        accurate (average error 9.5° instead of 14°), but the generated images got slightly worse (−0.6 dB). The plain
+        spectral method's uneven spacing seems to help. It places photos further apart where the object's appearance
+        changes more between two photos instead of using uniform distance. </p>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  Built by Klaara Huima · spectral theory background from my
+  <a href="https://github.com/klaarahuima/Spectral-Graph-Theory-Project" target="_blank" rel="noopener">spectral graph theory project</a>
+  · <a href="https://klaarahuima.github.io" target="_blank" rel="noopener">portfolio</a>
+</footer>
+</div>
+
+<script>
+"use strict";
+const METHODS = [
+  { key: "ae_cnn",        label: "Autoencoder",          desc: "learned 2-D latent → image",          v: "--m-ae" },
+  { key: "spectral_cnn",  label: "Spectral",             desc: "graph eigenvectors → image",          v: "--m-spec" },
+  { key: "spectral_rank", label: "Spectral + seriation", desc: "eigenvector order, even spacing",     v: "--m-rank" },
+  { key: "optical_flow",  label: "Optical flow",         desc: "classic pixel warping, no learning",  v: "--m-flow" },
+];
+const RESULT_LABEL = {
+  nearest: "Nearest photo", pixel_lerp: "Cross-fade", optical_flow: "Optical flow", pca_cnn: "PCA",
+  ae_mlp: "Autoencoder (MLP)", ae_cnn: "Autoencoder", ae_circ: "AE, circular prior", vae: "VAE",
+  spectral_cnn: "Spectral", spectral_rank: "Spectral + seriation", oracle_cnn: "Oracle (true angle)",
+};
+const RESULT_VAR = { ae_cnn: "--m-ae", spectral_cnn: "--m-spec", spectral_rank: "--m-rank", optical_flow: "--m-flow" };
+const TWILIGHT = ["#e2d9e2","#c4ced4","#95b5c7","#7297c1","#6276ba","#5e51ad","#592a8f","#45135c","#2f1436",
+                  "#4a1342","#741e4f","#983550","#b25652","#c27c63","#cca389","#d8c7be","#e2d9e2"];
+
+const $ = (id) => document.getElementById(id);
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const NS = "http://www.w3.org/2000/svg";
+const S = { data: null, obj: "1", k: 0, timer: null, err: false, errOK: true };
+const imgCache = {};
+
+function svgEl(tag, attrs, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const [a, v] of Object.entries(attrs || {})) e.setAttribute(a, v);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function hexToRgb(h) { const n = parseInt(h.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
+function twilight(t) {
+  t = ((t % 1) + 1) % 1;
+  const x = t * (TWILIGHT.length - 1), i = Math.min(Math.floor(x), TWILIGHT.length - 2), f = x - i;
+  const a = hexToRgb(TWILIGHT[i]), b = hexToRgb(TWILIGHT[i + 1]);
+  return `rgb(${a.map((v, j) => Math.round(v + (b[j] - v) * f)).join(",")})`;
+}
+function loadImg(src) {
+  if (!imgCache[src]) imgCache[src] = new Promise((res) => {
+    const im = new Image(); im.decoding = "async";
+    im.onload = () => res(im); im.onerror = () => res(null); im.src = src;
+  });
+  return imgCache[src];
+}
+function drawCell(ctx, im, idx, cols) {
+  const c = ctx.canvas;
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+  ctx.clearRect(0, 0, c.width, c.height);
+  if (!im) return;
+  ctx.drawImage(im, (idx % cols) * 128, Math.floor(idx / cols) * 128, 128, 128, 0, 0, c.width, c.height);
+}
+function cellPixels(im, idx, cols) {
+  const c = document.createElement("canvas"); c.width = c.height = 128;
+  const x = c.getContext("2d", { willReadFrequently: true });
+  x.drawImage(im, (idx % cols) * 128, Math.floor(idx / cols) * 128, 128, 128, 0, 0, 128, 128);
+  return x.getImageData(0, 0, 128, 128).data;
+}
+const fmtDeg = (d) => (Number.isInteger(d) ? d : d.toFixed(1)) + "°";
+
+// viewer
+function obj() { return S.data.objects[S.obj]; }
+function viewInfo(k) {
+  const deg = k * S.data.deg_per_frame;
+  const isView = Math.abs(deg / 5 - Math.round(deg / 5)) < 1e-6;
+  const v = Math.round(deg / 5) % 72;
+  return { deg, isView, v, held: isView && obj().heldout_views.includes(v) };
+}
+
+function buildPanels() {
+  const P = $("panels"); P.innerHTML = "";
+  const mk = (cls, name, desc, colorVar) => {
+    const f = document.createElement("figure"); f.className = "panel " + cls;
+    f.innerHTML = `<div class="frame"><canvas width="256" height="256"></canvas></div>
+      <figcaption><div class="pname">${colorVar ? `<span class="sw" style="background:var(${colorVar})"></span>` : ""}${name}</div>
+      <div class="pdesc">${desc}</div><div class="score"></div></figcaption>`;
+    P.appendChild(f); return f;
+  };
+  S.realPanel = mk("real", "Real photo", "nearest real photo, faded between photos");
+  S.panels = METHODS.map((m) => ({ m, el: mk("gen", m.label, m.desc, m.v) }));
+}
+function updateScores() {
+  const o = obj();
+  S.realPanel.querySelector(".score").innerHTML = "&nbsp;";
+  S.panels.forEach(({ m, el }) => {
+    const md = o.methods[m.key];
+    el.querySelector(".score").textContent = md ? `${md.mean_psnr.toFixed(1)} dB on hidden photos` : "";
+  });
+}
+
+function buildObjects() {
+  const box = $("objects"); box.innerHTML = "";
+  Object.keys(S.data.objects).forEach((id) => {
+    const b = document.createElement("button");
+    b.className = "obj-btn"; b.type = "button"; b.setAttribute("aria-label", "Object " + id);
+    b.setAttribute("aria-pressed", id === S.obj ? "true" : "false");
+    const c = document.createElement("canvas"); c.width = c.height = 96; b.appendChild(c);
+    loadImg(S.data.objects[id].real).then((im) => drawCell(c.getContext("2d"), im, 0, S.data.real_cols));
+    b.addEventListener("click", () => selectObject(id));
+    b.addEventListener("pointerenter", () => preload(id));
+    box.appendChild(b);
+  });
+}
+function preload(id) {
+  const o = S.data.objects[id];
+  loadImg(o.real); METHODS.forEach((m) => o.methods[m.key] && loadImg(o.methods[m.key].sprite));
+}
+function selectObject(id) {
+  S.obj = id;
+  document.querySelectorAll(".obj-btn").forEach((b, i) =>
+    b.setAttribute("aria-pressed", Object.keys(S.data.objects)[i] === id ? "true" : "false"));
+  preload(id); buildLatents(); updateScores(); render(); saveHash();
+}
+
+async function render() {
+  const k = S.k, o = obj(), info = viewInfo(k), token = (S.token = (S.token || 0) + 1);
+  $("slider").value = k; $("slider2").value = k;
+  $("angle").textContent = $("angle2").textContent = fmtDeg(info.deg);
+
+  const realIm = await loadImg(o.real);
+  const sprites = await Promise.all(METHODS.map((m) => o.methods[m.key] ? loadImg(o.methods[m.key].sprite) : null));
+  if (token !== S.token) return; // slider moved again while the images were loading
+
+  // real photo, faded when there is no photo at this exact angle
+  const rFrame = S.realPanel.querySelector(".frame"), rCtx = S.realPanel.querySelector("canvas").getContext("2d");
+  const nearestV = Math.round(info.deg / 5) % 72;
+  drawCell(rCtx, realIm, nearestV, S.data.real_cols);
+  rFrame.classList.toggle("dim", !info.isView);
+
+  // generated images (or the error maps)
+  let realPx = null;
+  if (S.err && info.held && S.errOK) { try { realPx = cellPixels(realIm, info.v, S.data.real_cols); } catch (e) { S.errOK = false; } }
+  S.panels.forEach(({ m, el }, i) => {
+    const ctx = el.querySelector("canvas").getContext("2d");
+    if (!o.methods[m.key]) { drawCell(ctx, null); return; }
+    if (realPx && sprites[i]) {
+      const p = cellPixels(sprites[i], k, S.data.sprite_cols), out = ctx.createImageData(128, 128);
+      const [r, g, b] = hexToRgb(css("--err"));
+      for (let j = 0; j < p.length; j += 4) {
+        const e = Math.min(1, Math.abs(p[j] - realPx[j]) / 255 * 2.5);
+        out.data[j] = r * e; out.data[j + 1] = g * e; out.data[j + 2] = b * e; out.data[j + 3] = 255;
+      }
+      const tmp = document.createElement("canvas"); tmp.width = tmp.height = 128;
+      tmp.getContext("2d").putImageData(out, 0, 0);
+      ctx.imageSmoothingEnabled = true; ctx.drawImage(tmp, 0, 0, ctx.canvas.width, ctx.canvas.height);
+    } else {
+      drawCell(ctx, sprites[i], k, S.data.sprite_cols);
+    }
+  });
+
+  (S.latentCursors || []).forEach(({ g, sweep, sx, sy }) => {
+    const [x, y] = sweep[k]; g.setAttribute("transform", `translate(${sx(x)},${sy(y)})`);
+  });
+}
+
+function setK(k) { S.k = ((k % S.data.frames) + S.data.frames) % S.data.frames; render(); saveHash(); }
+function stepHidden(dir) {
+  const n = S.data.frames;
+  for (let i = 1; i <= n; i++) { const k = (S.k + dir * i + n) % n; if (viewInfo(k).held) { S.k = k; break; } }
+  stop(); render(); saveHash();
+}
+function stop() { if (S.timer) { clearInterval(S.timer); S.timer = null; } $("playBtn").setAttribute("aria-pressed", "false"); $("playBtn").textContent = "▶ Rotate"; }
+function togglePlay() {
+  if (S.timer) return stop();
+  $("playBtn").setAttribute("aria-pressed", "true"); $("playBtn").textContent = "❚❚ Pause";
+  S.timer = setInterval(() => { S.k = (S.k + 1) % S.data.frames; render(); }, 40);
+}
+
+// latent space plots
+function buildLatents() {
+  const box = $("latents"); box.innerHTML = ""; S.latentCursors = [];
+  const o = obj();
+  METHODS.filter((m) => o.methods[m.key] && o.methods[m.key].latent).forEach((m) => {
+    const L = o.methods[m.key].latent, tr = L.train, sw = L.sweep, n = tr.length;
+    const xs = tr.concat(sw).map((p) => p[0]), ys = tr.concat(sw).map((p) => p[1]);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const span = Math.max(x1 - x0, y1 - y0) || 1, pad = 26, W = 300;
+    const sc = (W - 2 * pad) / span;
+    const sx = (x) => pad + (x - (x0 + x1) / 2) * sc + (W - 2 * pad) / 2;
+    const sy = (y) => W - (pad + (y - (y0 + y1) / 2) * sc + (W - 2 * pad) / 2);
+    const div = document.createElement("div"); div.className = "latent";
+    const st = L.stats;
+    div.innerHTML = `<svg viewBox="0 0 ${W} ${W}" role="img" aria-label="${m.label} latent space"></svg>
+      <h3><span class="sw" style="background:var(${m.v})"></span>${m.label}</h3>
+      <div class="stats">viewing order recovered: ${Math.round(st.order_acc * 100)}% · worst angle error ${Math.round(st.angle_err_max)}°</div>`;
+    const svg = div.querySelector("svg");
+    svgEl("polygon", { points: tr.map((p) => `${sx(p[0])},${sy(p[1])}`).join(" "), fill: "none",
+      stroke: css("--base"), "stroke-width": 1, "stroke-opacity": 0.7 }, svg);
+    tr.forEach((p, i) => {
+      const deg = i * 360 / n;
+      const c = svgEl("circle", { cx: sx(p[0]), cy: sy(p[1]), r: 5, fill: twilight(deg / 360),
+        stroke: css("--card"), "stroke-width": 1.5 }, svg);
+      svgEl("title", {}, c).textContent = `training photo at ${fmtDeg(deg)}`;
+    });
+    const g = svgEl("g", {}, svg);
+    svgEl("circle", { r: 9, fill: "none", stroke: css("--ink"), "stroke-width": 2 }, g);
+    svgEl("circle", { r: 2.5, fill: css("--ink") }, g);
+    S.latentCursors.push({ g, sweep: sw, sx, sy });
+    box.appendChild(div);
+  });
+  $("wheelBar").style.background = `linear-gradient(90deg, ${TWILIGHT.join(",")})`;
+}
+
+// results section
+function mainInterp(table, m) { return table.some((r) => r.method === m && r.interp === "polar") ? "polar" : null; }
+function row(table, m) {
+  const pi = mainInterp(table, m);
+  return table.find((r) => r.method === m && (pi ? r.interp === pi : true));
+}
+function renderResults() {
+  const R = S.data.results;
+  if (!R || !R.tables || !R.tables["10"]) {
+    $("resultsSub").textContent = "Average PSNR on the hidden photos, for the models in this demo. The full multi-seed benchmark is in the README.";
+    const objs = Object.values(S.data.objects);
+    $("tiles").innerHTML = METHODS.map((m) => {
+      const v = objs.map((o) => o.methods[m.key].mean_psnr); const mu = v.reduce((a, b) => a + b, 0) / v.length;
+      return `<div class="tile"><div class="k"><span class="sw" style="background:var(${m.v})"></span>${m.label}</div>
+        <div class="v">${mu.toFixed(1)} <small>dB</small></div></div>`;
+    }).join("");
+    $("chartWrap").hidden = true; $("chartHead").hidden = true; $("gapLegend").hidden = true;
+    return;
+  }
+  const cfg = R.config || {};
+  const T10 = R.tables["10"];
+  $("resultsSub").textContent = `Trained on photos 10° apart, scored on the hidden photos in between. ${(cfg.objects || []).length || 5} objects × ${(cfg.seeds || []).length || 3} training runs (mean ± std). Higher PSNR = closer to the real photo.`;
+  const tileM = ["spectral_cnn", "ae_cnn", "spectral_rank", "optical_flow"];
+  $("tiles").innerHTML = tileM.map((m) => {
+    const r = row(T10, m); if (!r) return "";
+    return `<div class="tile"><div class="k"><span class="sw" style="background:var(${RESULT_VAR[m]})"></span>${RESULT_LABEL[m]}</div>
+      <div class="v">${r.psnr[0].toFixed(1)} <small>± ${r.psnr[1].toFixed(1)} dB</small></div></div>`;
+  }).join("");
+
+  $("mainTableH").textContent = "All methods, training photos 10° apart";
+  const order = Object.keys(RESULT_LABEL).filter((m) => row(T10, m))
+    .sort((a, b) => row(T10, b).psnr[0] - row(T10, a).psnr[0]); // best first
+  const f = (r, k, d) => r[k] && r[k][0] != null ? `${r[k][0].toFixed(d)}` : "–";
+  $("mainTable").innerHTML = `<table><thead><tr><th>Method</th><th>PSNR (dB) ↑</th><th>SSIM ↑</th><th>Sharpness (1 = photo)</th>
+    <th>Pose error (°) ↓</th><th>Viewing order recovered</th></tr></thead><tbody>${
+    order.map((m) => { const r = row(T10, m); if (!r) return "";
+      return `<tr class="${RESULT_VAR[m] ? "hl" : ""}"><td>${RESULT_LABEL[m] || m}</td><td>${r.psnr[0].toFixed(2)} ± ${r.psnr[1].toFixed(2)}</td>
+      <td>${f(r, "ssim", 3)}</td><td>${f(r, "sharpness", 2)}</td><td>${f(r, "pose_err", 1)}</td>
+      <td>${r.order_acc && r.order_acc[0] != null ? Math.round(r.order_acc[0] * 100) + "%" : "–"}</td></tr>`; }).join("")}</tbody></table>`;
+  const pairs = (R.paired || []).filter((p) => p.gap === 10);
+  $("resultsNote").innerHTML = pairs.map((p) =>
+    `${RESULT_LABEL[p.a]} vs ${RESULT_LABEL[p.b]}: ${p.mean_diff >= 0 ? "+" : ""}${p.mean_diff.toFixed(2)} dB (95% CI ${p.ci_low.toFixed(2)} to ${p.ci_high.toFixed(2)}, better on ${Math.round(p.win_rate * 100)}% of hidden photos).`
+  ).join("<br>") + (pairs.length ? "<br>" : "") +
+    "SSIM: structural similarity, 1 = identical. Sharpness: edge strength relative to the real photo (below 1 = blurrier). " +
+    "Pose error: how far off a model's estimate of a hidden photo's angle is. Oracle: the decoder is given the true angle, an upper bound rather than a competitor.";
+
+  const gaps = Object.keys(R.tables).map(Number).sort((a, b) => a - b);
+  const series = ["nearest", "pixel_lerp", "oracle_cnn", "optical_flow", "ae_cnn", "spectral_cnn", "spectral_rank"]
+    .map((m) => ({ m, pts: gaps.map((g) => { const r = row(R.tables[String(g)], m); return r ? [g, r.psnr[0], r.psnr[1]] : null; }).filter(Boolean) }))
+    .filter((s) => s.pts.length > 1);
+  if (!series.length) { $("chartWrap").hidden = true; $("chartHead").hidden = true; $("gapLegend").hidden = true; return; }
+  drawGapChart(gaps, series);
+  $("gapTable").innerHTML = `<table><thead><tr><th>Method</th>${gaps.map((g) => `<th>${g}°</th>`).join("")}</tr></thead><tbody>${
+    series.map((s) => `<tr><td>${RESULT_LABEL[s.m]}</td>${gaps.map((g) => { const p = s.pts.find((q) => q[0] === g); return `<td>${p ? p[1].toFixed(2) : "–"}</td>`; }).join("")}</tr>`).join("")
+  }</tbody></table>`;
+}
+
+function drawGapChart(gaps, series) {
+  const svg = $("gapChart"); svg.innerHTML = "";
+  const W = 960, H = 340, m = { l: 52, r: 170, t: 14, b: 44 };
+  const ys = series.flatMap((s) => s.pts.map((p) => p[1]));
+  const y0 = Math.floor(Math.min(...ys) - 1), y1 = Math.ceil(Math.max(...ys) + 1);
+  const gx = (g) => m.l + (g - gaps[0]) / (gaps[gaps.length - 1] - gaps[0]) * (W - m.l - m.r);
+  const gy = (v) => m.t + (1 - (v - y0) / (y1 - y0)) * (H - m.t - m.b);
+  const ink2 = css("--ink2"), grid = css("--grid"), muted = css("--muted");
+  for (let v = Math.ceil(y0); v <= y1; v += Math.max(1, Math.round((y1 - y0) / 6))) {
+    svgEl("line", { x1: m.l, x2: W - m.r, y1: gy(v), y2: gy(v), stroke: grid }, svg);
+    svgEl("text", { x: m.l - 8, y: gy(v) + 4, "text-anchor": "end", "font-size": 12, fill: muted }, svg).textContent = v;
+  }
+  gaps.forEach((g) => svgEl("text", { x: gx(g), y: H - m.b + 18, "text-anchor": "middle", "font-size": 12, fill: muted }, svg).textContent = g + "°");
+  svgEl("text", { x: (m.l + W - m.r) / 2, y: H - 4, "text-anchor": "middle", "font-size": 13, fill: ink2 }, svg).textContent = "Angle between training photos";
+  svgEl("text", { x: 14, y: (m.t + H - m.b) / 2, "text-anchor": "middle", "font-size": 13, fill: ink2,
+    transform: `rotate(-90 14 ${(m.t + H - m.b) / 2})` }, svg).textContent = "PSNR on hidden photos (dB)";
+  const colorOf = (s) => RESULT_VAR[s.m] ? css(RESULT_VAR[s.m]) : css("--base");
+  const card = css("--card");
+  // labels at the end of the lines, moved apart so they don't overlap
+  const ends = series.filter((s) => RESULT_VAR[s.m] || s.m === "oracle_cnn")
+    .map((s) => ({ s, y0: gy(s.pts[s.pts.length - 1][1]) })).sort((a, b) => a.y0 - b.y0);
+  ends.forEach((e, i) => { e.y = i && e.y0 - ends[i - 1].y < 16 ? ends[i - 1].y + 16 : e.y0; });
+  series.forEach((s) => {
+    const key = !!RESULT_VAR[s.m], dash = s.m === "oracle_cnn" ? "6 5" : null;
+    svgEl("polyline", { points: s.pts.map((p) => `${gx(p[0])},${gy(p[1])}`).join(" "), fill: "none", stroke: colorOf(s),
+      "stroke-width": key ? 2 : 1.4, ...(dash ? { "stroke-dasharray": dash } : {}) }, svg);
+    s.pts.forEach((p) => svgEl("circle", { cx: gx(p[0]), cy: gy(p[1]), r: key ? 4.5 : 3.5, fill: colorOf(s), stroke: card, "stroke-width": 2 }, svg));
+  });
+  ends.forEach(({ s, y, y0 }) => {
+    const x = gx(s.pts[s.pts.length - 1][0]);
+    svgEl("polyline", { points: `${x + 6},${y0} ${x + 14},${y} ${x + 20},${y}`, fill: "none", stroke: colorOf(s), "stroke-width": 1 }, svg);
+    svgEl("text", { x: x + 24, y: y + 4, "font-size": 12.5, fill: RESULT_VAR[s.m] ? css("--ink") : muted }, svg).textContent = RESULT_LABEL[s.m];
+  });
+  $("gapLegend").innerHTML = series.map((s) =>
+    `<span><i style="border-color:${colorOf(s)};${s.m === "oracle_cnn" ? "border-top-style:dashed" : ""}"></i>${RESULT_LABEL[s.m]}</span>`).join("");
+  const cross = svgEl("line", { y1: m.t, y2: H - m.b, stroke: css("--ink2"), "stroke-width": 1, opacity: 0 }, svg);
+  const hit = svgEl("rect", { x: m.l - 20, y: 0, width: W - m.l - m.r + 40, height: H, fill: "transparent" }, svg);
+  const tip = $("gapTip");
+  hit.addEventListener("pointermove", (evt) => {
+    const r = svg.getBoundingClientRect(), x = (evt.clientX - r.left) / r.width * W;
+    const g = gaps.reduce((a, b) => Math.abs(gx(b) - x) < Math.abs(gx(a) - x) ? b : a);
+    cross.setAttribute("x1", gx(g)); cross.setAttribute("x2", gx(g)); cross.setAttribute("opacity", 0.5);
+    const rows = series.map((s) => ({ s, p: s.pts.find((q) => q[0] === g) })).filter((o) => o.p).sort((a, b) => b.p[1] - a.p[1]);
+    tip.innerHTML = `<div style="font-weight:600;margin-bottom:4px">${g}° between training photos</div>` + rows.map(({ s, p }) =>
+      `<div class="row"><span><span class="sw" style="background:${colorOf(s)}"></span> ${RESULT_LABEL[s.m]}</span><b>${p[1].toFixed(2)} dB</b></div>`).join("");
+    tip.style.display = "block";
+    tip.style.left = Math.min(gx(g) / W * r.width + 12, r.width - tip.offsetWidth - 4) + "px";
+    tip.style.top = "10px";
+  });
+  hit.addEventListener("pointerleave", () => { tip.style.display = "none"; cross.setAttribute("opacity", 0); });
+}
+
+// url and startup
+function saveHash() { try { history.replaceState(null, "", `#obj=${S.obj}&deg=${Math.round(S.k * S.data.deg_per_frame)}`); } catch (e) {} }
+function readHash() {
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (h.get("obj") && S.data.objects[h.get("obj")]) S.obj = h.get("obj");
+  const d = parseFloat(h.get("deg")); if (isFinite(d)) S.k = Math.round(d / S.data.deg_per_frame) % S.data.frames;
+}
+
+async function boot() {
+  try {
+    const r = await fetch("data/demo.json"); if (!r.ok) throw new Error(r.status);
+    S.data = await r.json();
+  } catch (e) {
+    $("viewer").innerHTML = `<h2>Interactive viewer</h2><p class="notice">Could not load <code>data/demo.json</code>.
+      Generate it with <code>python scripts/export_demo.py</code>, then serve this folder over http:
+      <code>python -m http.server -d app</code> and open <code>http://localhost:8000</code>.</p>`;
+    return;
+  }
+  S.obj = Object.keys(S.data.objects)[0];
+  readHash();
+  ["slider", "slider2"].forEach((id) => { $(id).max = S.data.frames - 1; });
+  buildPanels(); buildObjects(); preload(S.obj); buildLatents(); updateScores(); renderResults(); render();
+
+  ["slider", "slider2"].forEach((id) =>
+    $(id).addEventListener("input", (e) => { stop(); S.k = +e.target.value; render(); saveHash(); }));
+  $("playBtn").addEventListener("click", togglePlay);
+  $("prevHidden").addEventListener("click", () => stepHidden(-1));
+  $("nextHidden").addEventListener("click", () => stepHidden(1));
+  $("errBtn").addEventListener("click", () => {
+    S.err = !S.err; $("errBtn").setAttribute("aria-pressed", S.err);
+    if (S.err && !viewInfo(S.k).held) stepHidden(1); else render();
+  });
+  $("tableToggle").addEventListener("click", (e) => {
+    const t = e.currentTarget.getAttribute("aria-pressed") !== "true";
+    e.currentTarget.setAttribute("aria-pressed", t); e.currentTarget.textContent = t ? "Show as chart" : "Show as table";
+    $("chartWrap").hidden = t; $("gapLegend").hidden = t; $("gapTable").hidden = !t;
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.target.matches("input, textarea, select") || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+      e.preventDefault(); stop(); setK(S.k + (e.key === "ArrowRight" ? 1 : -1));
+    }
+  });
+}
+boot();
+</script>
+</body>
+</html>

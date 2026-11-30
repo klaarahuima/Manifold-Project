@@ -2,15 +2,13 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "Python: Train Autoencoder",
-            "type": "python",
+            "name": "Python: Evaluate (quick synthetic smoke test)",
+            "type": "debugpy",
             "request": "launch",
-            "program": "${workspaceFolder}/src/train_ae.py",
+            "program": "${workspaceFolder}/scripts/evaluate.py",
+            "args": ["--synthetic", "--epochs", "20", "--seeds", "0", "--objects", "1", "--out", "results/smoke"],
             "console": "integratedTerminal",
-            "justMyCode": true,
-            "env": {
-                "PYTHONPATH": "${workspaceFolder}/src"
-            }
+            "justMyCode": true
         }
     ]
 }
