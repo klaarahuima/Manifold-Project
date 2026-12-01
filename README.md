@@ -1,9 +1,9 @@
-# Rotating objects you never photographed
+# Image Generation from 2-D latent spaces
 
 If an object is photographed on a turntable every few degrees, can you generate what it looks like at the
 angles in between? This project tries an idea from my
 [spectral graph theory project](https://github.com/klaarahuima/Spectral-Graph-Theory-Project). Instead of
-letting a neural network learn a latent space, I try to compute one directly from the photos by building a nearest-neighbours graph. 
+letting a neural network learn a latent space, I try to compute one directly from the photos by building a nearest neighbours graph. 
 
 **[Interactive demo](https://huggingface.co/spaces/Klaara/Manifold-Visual)**
 
